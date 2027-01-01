@@ -368,7 +368,7 @@ const lambdaSaturationDetectorProps: LambdaSaturationDetectorProps = { ... }
 | <code><a href="#lambda-saturation-detector.LambdaSaturationDetectorProps.property.alarmTopic">alarmTopic</a></code> | <code>aws-cdk-lib.aws_sns.ITopic</code> | Existing SNS topic notified when an alarm enters ALARM. |
 | <code><a href="#lambda-saturation-detector.LambdaSaturationDetectorProps.property.concurrentExecutions">concurrentExecutions</a></code> | <code><a href="#lambda-saturation-detector.ConcurrentExecutionsOptions">ConcurrentExecutionsOptions</a></code> | Alarm when concurrent executions reach {@link ConcurrentExecutionsOptions.threshold}. |
 | <code><a href="#lambda-saturation-detector.LambdaSaturationDetectorProps.property.durationNearTimeout">durationNearTimeout</a></code> | <code><a href="#lambda-saturation-detector.DurationNearTimeoutOptions">DurationNearTimeoutOptions</a></code> | Alarms when p95 or p99 Duration nears the function timeout. |
-| <code><a href="#lambda-saturation-detector.LambdaSaturationDetectorProps.property.lambdaFunction">lambdaFunction</a></code> | <code>aws-cdk-lib.aws_lambda.IFunction</code> | Function whose metrics are watched. |
+| <code><a href="#lambda-saturation-detector.LambdaSaturationDetectorProps.property.lambdaFunction">lambdaFunction</a></code> | <code>aws-cdk-lib.aws_lambda.IFunction</code> | Function or alias whose metrics are watched. |
 | <code><a href="#lambda-saturation-detector.LambdaSaturationDetectorProps.property.provisionedConcurrencySpillover">provisionedConcurrencySpillover</a></code> | <code><a href="#lambda-saturation-detector.ProvisionedConcurrencySpilloverOptions">ProvisionedConcurrencySpilloverOptions</a></code> | Alarm when provisioned concurrency invocations spill over. |
 
 ---
@@ -441,9 +441,10 @@ public readonly lambdaFunction: IFunction;
 
 - *Type:* aws-cdk-lib.aws_lambda.IFunction
 
-Function whose metrics are watched.
+Function or alias whose metrics are watched.
 
 Required when `durationNearTimeout`, `concurrentExecutions`, or `provisionedConcurrencySpillover` is set.
+Pass an Alias to watch that alias. A Function watches the FunctionName dimension.
 
 ---
 
@@ -465,8 +466,9 @@ Alarm when provisioned concurrency invocations spill over.
 Alarm when provisioned concurrency invocations spill over.
 
 The metric is AWS/Lambda ProvisionedConcurrencySpilloverInvocations with the Sum statistic.
-Set `resource` to add the Resource dimension next to FunctionName. Omit `threshold` to use
-{@link LambdaSaturationDetectorProps.alarmConfig}, which defaults to 1.
+Dimensions come from {@link LambdaSaturationDetectorProps.lambdaFunction}: a Function uses
+FunctionName, and an Alias uses FunctionName plus Resource as functionName:aliasName.
+Omit `threshold` to use {@link LambdaSaturationDetectorProps.alarmConfig}, which defaults to 1.
 
 #### Initializer <a name="Initializer" id="lambda-saturation-detector.ProvisionedConcurrencySpilloverOptions.Initializer"></a>
 
@@ -480,22 +482,7 @@ const provisionedConcurrencySpilloverOptions: ProvisionedConcurrencySpilloverOpt
 
 | **Name** | **Type** | **Description** |
 | --- | --- | --- |
-| <code><a href="#lambda-saturation-detector.ProvisionedConcurrencySpilloverOptions.property.resource">resource</a></code> | <code>string</code> | Resource dimension value, such as an alias or version name. |
 | <code><a href="#lambda-saturation-detector.ProvisionedConcurrencySpilloverOptions.property.threshold">threshold</a></code> | <code>number</code> | Alarm threshold. |
-
----
-
-##### `resource`<sup>Optional</sup> <a name="resource" id="lambda-saturation-detector.ProvisionedConcurrencySpilloverOptions.property.resource"></a>
-
-```typescript
-public readonly resource: string;
-```
-
-- *Type:* string
-
-Resource dimension value, such as an alias or version name.
-
-Stored as given. A blank value is rejected. Omit it to watch FunctionName only.
 
 ---
 

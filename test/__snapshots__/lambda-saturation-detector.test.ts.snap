@@ -505,10 +505,6 @@ exports[`templates matches the template for every signal with a topic 1`] = `
               ],
             },
           },
-          {
-            "Name": "Resource",
-            "Value": "live",
-          },
         ],
         "EvaluationPeriods": 1,
         "MetricName": "ProvisionedConcurrencySpilloverInvocations",
@@ -745,10 +741,6 @@ exports[`templates matches the template for every signal without a topic 1`] = `
               ],
             },
           },
-          {
-            "Name": "Resource",
-            "Value": "live",
-          },
         ],
         "EvaluationPeriods": 1,
         "MetricName": "ProvisionedConcurrencySpilloverInvocations",
@@ -845,10 +837,6 @@ exports[`templates matches the template for provisioned concurrency spillover wi
                 },
               ],
             },
-          },
-          {
-            "Name": "Resource",
-            "Value": "live",
           },
         ],
         "EvaluationPeriods": 1,

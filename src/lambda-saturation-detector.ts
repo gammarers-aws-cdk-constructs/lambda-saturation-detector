@@ -44,12 +44,6 @@ const METRIC_PROVISIONED_CONCURRENCY_SPILLOVER = 'ProvisionedConcurrencySpillove
 /** Sum statistic for the provisioned concurrency spillover alarm. */
 const STATISTIC_SUM = Stats.SUM;
 
-/** FunctionName dimension on Lambda metrics. */
-const DIMENSION_FUNCTION_NAME = 'FunctionName';
-
-/** Resource dimension on the provisioned concurrency spillover metric. */
-const DIMENSION_RESOURCE = 'Resource';
-
 /** Construct id for the provisioned concurrency spillover alarm. */
 const PROVISIONED_CONCURRENCY_SPILLOVER_ALARM_ID = 'ProvisionedConcurrencySpillover';
 
@@ -443,22 +437,6 @@ const resolveConcurrentExecutionsSignals = (props: LambdaSaturationDetectorProps
 };
 
 /**
- * Rejects a spillover resource that is only whitespace.
- *
- * An omitted resource is allowed. The stored value is not trimmed.
- *
- * @param resource Resource dimension value on {@link ProvisionedConcurrencySpilloverOptions}.
- * @throws Error when `resource` is blank.
- */
-const ensureSpilloverResource = (resource: string | undefined): void => {
-  if (resource === undefined || resource.trim().length > 0) {
-    return;
-  }
-
-  throw new Error('resource must not be blank.');
-};
-
-/**
  * Checks an explicit spillover threshold.
  *
  * An omitted threshold is allowed and falls back to {@link AlarmConfig.threshold}.
@@ -495,56 +473,38 @@ const resolveSpilloverThreshold = (
 };
 
 /**
- * Builds the spillover metric.
+ * Builds the spillover metric from the watched function or alias.
  *
- * Passing `dimensionsMap` replaces the FunctionName dimension that `metric` adds,
- * so a resource includes both FunctionName and Resource. An omitted resource keeps FunctionName only.
+ * A Function keeps the FunctionName dimension. An Alias adds Resource as functionName:aliasName.
  *
- * @param lambdaFunction Function whose spillover metric is watched.
+ * @param lambdaFunction Function or alias whose spillover metric is watched.
  * @param period Metric period.
- * @param resource Resource dimension value, or undefined to omit that dimension.
  * @returns Metric for the spillover alarm.
  */
 const spilloverMetric = (
   lambdaFunction: IFunction,
   period: Duration,
-  resource: string | undefined,
-): Metric => {
-  if (resource === undefined) {
-    return lambdaFunction.metric(METRIC_PROVISIONED_CONCURRENCY_SPILLOVER, {
-      statistic: STATISTIC_SUM,
-      period,
-    });
-  }
-
-  return lambdaFunction.metric(METRIC_PROVISIONED_CONCURRENCY_SPILLOVER, {
-    statistic: STATISTIC_SUM,
-    period,
-    dimensionsMap: {
-      [DIMENSION_FUNCTION_NAME]: lambdaFunction.functionName,
-      [DIMENSION_RESOURCE]: resource,
-    },
-  });
-};
+): Metric => lambdaFunction.metric(METRIC_PROVISIONED_CONCURRENCY_SPILLOVER, {
+  statistic: STATISTIC_SUM,
+  period,
+});
 
 /**
  * Builds the provisioned concurrency spillover alarm draft.
  *
- * @param lambdaFunction Function whose spillover metric is watched.
+ * @param lambdaFunction Function or alias whose spillover metric is watched.
  * @param threshold Resolved threshold.
- * @param resource Resource dimension value, or undefined when that dimension is omitted.
  * @returns A draft that has not created an alarm yet.
  */
 const provisionedConcurrencySpilloverSignal = (
   lambdaFunction: IFunction,
   threshold: number,
-  resource: string | undefined,
 ): SignalDraft => {
   const resolved = resolveAlarmConfig({ threshold });
 
   return {
     id: PROVISIONED_CONCURRENCY_SPILLOVER_ALARM_ID,
-    metric: spilloverMetric(lambdaFunction, resolved.period, resource),
+    metric: spilloverMetric(lambdaFunction, resolved.period),
     comparisonOperator: ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
     alarm: resolved,
   };
@@ -557,7 +517,7 @@ const provisionedConcurrencySpilloverSignal = (
  *
  * @param props Detector properties.
  * @returns One draft, or an empty list when the signal is not configured.
- * @throws Error when `resource` is blank, an explicit `threshold` is invalid, or `lambdaFunction` is missing.
+ * @throws Error when an explicit `threshold` is invalid, or `lambdaFunction` is missing.
  */
 const resolveProvisionedConcurrencySpilloverSignals = (
   props: LambdaSaturationDetectorProps,
@@ -567,7 +527,6 @@ const resolveProvisionedConcurrencySpilloverSignals = (
     return [];
   }
 
-  ensureSpilloverResource(options.resource);
   ensurePresentPositiveThreshold(options.threshold);
   const lambdaFunction = props.lambdaFunction;
   if (lambdaFunction === undefined) {
@@ -578,7 +537,6 @@ const resolveProvisionedConcurrencySpilloverSignals = (
     provisionedConcurrencySpilloverSignal(
       lambdaFunction,
       resolveSpilloverThreshold(options, props.alarmConfig),
-      options.resource,
     ),
   ];
 };
@@ -674,16 +632,11 @@ export interface ConcurrentExecutionsOptions {
  * Alarm when provisioned concurrency invocations spill over.
  *
  * The metric is AWS/Lambda ProvisionedConcurrencySpilloverInvocations with the Sum statistic.
- * Set `resource` to add the Resource dimension next to FunctionName. Omit `threshold` to use
- * {@link LambdaSaturationDetectorProps.alarmConfig}, which defaults to 1.
+ * Dimensions come from {@link LambdaSaturationDetectorProps.lambdaFunction}: a Function uses
+ * FunctionName, and an Alias uses FunctionName plus Resource as functionName:aliasName.
+ * Omit `threshold` to use {@link LambdaSaturationDetectorProps.alarmConfig}, which defaults to 1.
  */
 export interface ProvisionedConcurrencySpilloverOptions {
-  /**
-   * Resource dimension value, such as an alias or version name.
-   *
-   * Stored as given. A blank value is rejected. Omit it to watch FunctionName only.
-   */
-  readonly resource?: string;
   /**
    * Alarm threshold.
    *
@@ -719,9 +672,10 @@ export interface LambdaSaturationDetectorProps {
    */
   readonly alarmConfig?: AlarmConfig;
   /**
-   * Function whose metrics are watched.
+   * Function or alias whose metrics are watched.
    *
    * Required when `durationNearTimeout`, `concurrentExecutions`, or `provisionedConcurrencySpillover` is set.
+   * Pass an Alias to watch that alias. A Function watches the FunctionName dimension.
    */
   readonly lambdaFunction?: IFunction;
   /**

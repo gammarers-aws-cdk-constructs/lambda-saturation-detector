@@ -1,7 +1,7 @@
 import { App, Duration, Stack } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { ComparisonOperator, Metric, TreatMissingData } from 'aws-cdk-lib/aws-cloudwatch';
-import { Function } from 'aws-cdk-lib/aws-lambda';
+import { Alias, Code, Function, Runtime } from 'aws-cdk-lib/aws-lambda';
 import { Topic } from 'aws-cdk-lib/aws-sns';
 import { LambdaSaturationDetector, type AlarmConfig, type DurationNearTimeoutOptions } from '../src';
 import { applySignals, resolveAlarmConfig, type SignalDraft } from '../src/lambda-saturation-detector';
@@ -123,6 +123,19 @@ describe('applySignals', () => {
 });
 
 const worker = (stack: Stack) => Function.fromFunctionName(stack, 'Worker', 'worker');
+
+const workerAlias = (stack: Stack) => {
+  const lambdaFunction = new Function(stack, 'WorkerFn', {
+    runtime: Runtime.NODEJS_20_X,
+    handler: 'index.handler',
+    code: Code.fromInline('exports.handler = async () => undefined;'),
+  });
+
+  return new Alias(stack, 'Live', {
+    aliasName: 'live',
+    version: lambdaFunction.currentVersion,
+  });
+};
 
 const ratioOptions = (field: 'p95Ratio' | 'p99Ratio', value: number): DurationNearTimeoutOptions => {
   if (field === 'p95Ratio') {
@@ -402,13 +415,23 @@ describe('concurrent executions', () => {
   });
 });
 
-const expectSpilloverAlarm = (stack: Stack, threshold: number, resource?: string) => {
+const expectSpilloverAlarm = (
+  stack: Stack,
+  threshold: number,
+  dimensions: {
+    readonly functionName?: unknown;
+    readonly resource?: unknown;
+  } = {},
+) => {
   const template = Template.fromStack(stack);
-  const dimensions = resource === undefined
+  const expectedDimensions = dimensions.resource === undefined
     ? Match.not(Match.arrayWith([Match.objectLike({ Name: 'Resource' })]))
     : Match.arrayWith([
-      Match.objectLike({ Name: 'FunctionName' }),
-      Match.objectLike({ Name: 'Resource', Value: resource }),
+      Match.objectLike({
+        Name: 'FunctionName',
+        Value: dimensions.functionName,
+      }),
+      Match.objectLike({ Name: 'Resource', Value: dimensions.resource }),
     ]);
 
   template.hasResourceProperties('AWS::CloudWatch::Alarm', {
@@ -420,10 +443,10 @@ const expectSpilloverAlarm = (stack: Stack, threshold: number, resource?: string
     MetricName: 'ProvisionedConcurrencySpilloverInvocations',
     Namespace: 'AWS/Lambda',
     Period: Duration.minutes(5).toSeconds(),
-    Dimensions: dimensions,
+    Dimensions: expectedDimensions,
   });
 
-  if (resource !== undefined) {
+  if (dimensions.resource !== undefined) {
     return;
   }
 
@@ -436,17 +459,36 @@ const expectSpilloverAlarm = (stack: Stack, threshold: number, resource?: string
 };
 
 describe('provisioned concurrency spillover', () => {
-  test('stores the spillover resource and uses threshold 1 when it is omitted', () => {
+  test('watches FunctionName only when lambdaFunction is a Function', () => {
     const { stack, alarmTopic } = createStack();
 
     new LambdaSaturationDetector(stack, 'Detector', {
       alarmTopic,
       lambdaFunction: worker(stack),
-      provisionedConcurrencySpillover: { resource: 'live' },
+      provisionedConcurrencySpillover: {},
     });
 
     Template.fromStack(stack).resourceCountIs('AWS::CloudWatch::Alarm', 1);
-    expectSpilloverAlarm(stack, 1, 'live');
+    expectSpilloverAlarm(stack, 1);
+  });
+
+  test('uses functionName:alias as Resource when lambdaFunction is an Alias', () => {
+    const { stack, alarmTopic } = createStack();
+    const alias = workerAlias(stack);
+
+    new LambdaSaturationDetector(stack, 'Detector', {
+      alarmTopic,
+      lambdaFunction: alias,
+      provisionedConcurrencySpillover: {},
+    });
+
+    Template.fromStack(stack).resourceCountIs('AWS::CloudWatch::Alarm', 1);
+    expectSpilloverAlarm(stack, 1, {
+      functionName: stack.resolve(alias.lambda.functionName),
+      resource: stack.resolve({
+        'Fn::Join': ['', [alias.lambda.functionName, ':live']],
+      }),
+    });
   });
 
   test('uses alarmConfig.threshold when the spillover threshold is omitted', () => {
@@ -464,28 +506,23 @@ describe('provisioned concurrency spillover', () => {
 
   test('prefers an explicit spillover threshold over alarmConfig.threshold', () => {
     const { stack } = createStack();
+    const alias = workerAlias(stack);
 
     new LambdaSaturationDetector(stack, 'Detector', {
-      lambdaFunction: worker(stack),
+      lambdaFunction: alias,
       alarmConfig: { threshold: 4 },
       provisionedConcurrencySpillover: {
-        resource: 'live',
         threshold: 9,
       },
     });
 
     Template.fromStack(stack).resourceCountIs('AWS::CloudWatch::Alarm', 1);
-    expectSpilloverAlarm(stack, 9, 'live');
-  });
-
-  test.each(['', '   '])('rejects a blank spillover resource %p', (resource) => {
-    const { stack } = createStack();
-
-    expect(() => new LambdaSaturationDetector(stack, 'Detector', {
-      lambdaFunction: worker(stack),
-      provisionedConcurrencySpillover: { resource },
-    })).toThrow('resource must not be blank.');
-    Template.fromStack(stack).resourceCountIs('AWS::CloudWatch::Alarm', 0);
+    expectSpilloverAlarm(stack, 9, {
+      functionName: stack.resolve(alias.lambda.functionName),
+      resource: stack.resolve({
+        'Fn::Join': ['', [alias.lambda.functionName, ':live']],
+      }),
+    });
   });
 
   test.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])(
@@ -505,7 +542,7 @@ describe('provisioned concurrency spillover', () => {
     const { stack } = createStack();
 
     expect(() => new LambdaSaturationDetector(stack, 'Detector', {
-      provisionedConcurrencySpillover: { resource: 'live' },
+      provisionedConcurrencySpillover: {},
     })).toThrow('lambdaFunction is required.');
     Template.fromStack(stack).resourceCountIs('AWS::CloudWatch::Alarm', 0);
   });
@@ -520,8 +557,8 @@ describe('provisioned concurrency spillover', () => {
         p95Ratio: 0.8,
       },
       concurrentExecutions: { threshold: 25 },
-      provisionedConcurrencySpillover: { resource: '   ' },
-    })).toThrow('resource must not be blank.');
+      provisionedConcurrencySpillover: { threshold: 0 },
+    })).toThrow('threshold must be a finite number greater than 0.');
     Template.fromStack(stack).resourceCountIs('AWS::CloudWatch::Alarm', 0);
   });
 });
@@ -533,7 +570,7 @@ const everySignal = {
     p99Ratio: 0.95,
   },
   concurrentExecutions: { threshold: 25 },
-  provisionedConcurrencySpillover: { resource: 'live' },
+  provisionedConcurrencySpillover: {},
 };
 
 interface AlarmActionProperties {
@@ -622,9 +659,9 @@ describe('every signal', () => {
       name: 'provisioned concurrency spillover',
       signals: {
         ...everySignal,
-        provisionedConcurrencySpillover: { resource: '   ' },
+        provisionedConcurrencySpillover: { threshold: 0 },
       },
-      message: 'resource must not be blank.',
+      message: 'threshold must be a finite number greater than 0.',
     },
   ])('creates no alarms when every signal is set and $name is invalid', ({ signals, message }) => {
     const { stack } = createStack();
@@ -687,7 +724,7 @@ describe('templates', () => {
       name: 'provisioned concurrency spillover with a topic',
       topic: TopicPresence.Present,
       signals: {
-        provisionedConcurrencySpillover: { resource: 'live' },
+        provisionedConcurrencySpillover: {},
       },
     },
     {
