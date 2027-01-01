@@ -21,11 +21,11 @@ Creates CloudWatch alarms when a Lambda function's duration nears its timeout, i
 
 ## How it works
 
-1. Pass the function or alias as `lambdaFunction` and at least one signal: `durationNearTimeout`, `concurrentExecutions`, or `provisionedConcurrencySpillover`. Pass an existing SNS topic as `alarmTopic` when notifications are needed. This construct does not create a topic.
+1. Pass the function, alias, or version as `lambdaFunction` and at least one signal: `durationNearTimeout`, `concurrentExecutions`, or `provisionedConcurrencySpillover`. Pass an existing SNS topic as `alarmTopic` when notifications are needed. This construct does not create a topic.
 2. Configured signals are validated first. If validation fails, no alarms are created, including alarms for signals that were already checked.
 3. One CloudWatch alarm is then created for each requested signal. With no signals, the construct creates no alarms.
-4. A duration threshold is the timeout in milliseconds multiplied by the ratio, rounded to the nearest integer. p95 uses the `p95` statistic and p99 uses `p99`, both on the function's Duration metric. A concurrent executions alarm uses ConcurrentExecutions, the Maximum statistic, and the FunctionName dimension. Its threshold is `concurrentExecutions.threshold`. `alarmConfig.threshold` does not change either of those signals.
-5. A provisioned concurrency spillover alarm uses ProvisionedConcurrencySpilloverInvocations and the Sum statistic. Pass a Function to watch FunctionName only. Pass an Alias to add Resource as `functionName:aliasName`. An explicit `threshold` wins. Otherwise the alarm uses `alarmConfig.threshold`, which defaults to 1.
+4. A duration threshold is the timeout in milliseconds multiplied by the ratio, rounded to the nearest integer. p95 uses the `p95` statistic and p99 uses `p99`, both on the Duration metric. A concurrent executions alarm uses ConcurrentExecutions and the Maximum statistic. Its threshold is `concurrentExecutions.threshold`. `alarmConfig.threshold` does not change either of those signals. A Function uses FunctionName. An Alias or Version adds Resource as `functionName:qualifier`.
+5. A provisioned concurrency spillover alarm uses ProvisionedConcurrencySpilloverInvocations and the Sum statistic. Pass a Function to watch FunctionName only. Pass an Alias or Version to add Resource as `functionName:qualifier`. An explicit `threshold` wins. Otherwise the alarm uses `alarmConfig.threshold`, which defaults to 1.
 6. The topic is notified only when an alarm enters ALARM. OK and INSUFFICIENT_DATA do not publish to the topic. Omitting `alarmTopic` leaves the alarms without an alarm action.
 
 Period, evaluation periods, and missing-data treatment below are not configurable via props today. The generic threshold of 1 is not used for the duration signal or the concurrent executions signal. Provisioned concurrency spillover uses it when both its own threshold and `alarmConfig.threshold` are omitted.
@@ -154,14 +154,14 @@ Deploy with the same checklist. From the CDK app: `npx cdk deploy ProvisionedCon
 | --- | --- | --- | --- | --- |
 | `alarmTopic` | `ITopic` | No | none | Existing SNS topic for the ALARM action. The construct does not create this topic. Omit it to create alarms without an action. |
 | `alarmConfig` | `AlarmConfig` | No | threshold `1` | Shared alarm settings. Spillover uses `threshold` when its own threshold is omitted. Duration and concurrent executions alarms do not use it. Period, evaluation periods, and missing-data treatment are not configurable via props today. |
-| `lambdaFunction` | `IFunction` | When a signal is set | none | Function or alias whose metrics are watched. Pass an Alias to watch that alias. |
-| `durationNearTimeout` | `DurationNearTimeoutOptions` | No | none | p95 and p99 alarms that fire as Duration nears the function timeout. |
+| `lambdaFunction` | `IFunction` | When a signal is set | none | Function, alias, or version whose metrics are watched. A Function uses FunctionName. An Alias or Version adds Resource as `functionName:qualifier`. |
+| `durationNearTimeout` | `DurationNearTimeoutOptions` | No | none | p95 and p99 alarms that fire as Duration nears the function timeout. A Function uses FunctionName. An Alias or Version adds Resource as `functionName:qualifier`. |
 | `durationNearTimeout.timeout` | `Duration` | Yes, when the signal is set | | Function timeout. Must be greater than 0. |
 | `durationNearTimeout.p95Ratio` | `number` | One of the ratios | none | Fraction of `timeout` for p95. Greater than 0 and at most 1. |
 | `durationNearTimeout.p99Ratio` | `number` | One of the ratios | none | Fraction of `timeout` for p99. Greater than 0 and at most 1. |
-| `concurrentExecutions` | `ConcurrentExecutionsOptions` | No | none | Alarm when ConcurrentExecutions reaches `threshold`. Uses the Maximum statistic and the FunctionName dimension. |
+| `concurrentExecutions` | `ConcurrentExecutionsOptions` | No | none | Alarm when ConcurrentExecutions reaches `threshold`. Uses the Maximum statistic. A Function uses FunctionName. An Alias or Version adds Resource as `functionName:qualifier`. |
 | `concurrentExecutions.threshold` | `number` | Yes, when the signal is set | | Finite number greater than 0. `alarmConfig.threshold` does not change this value. |
-| `provisionedConcurrencySpillover` | `ProvisionedConcurrencySpilloverOptions` | No | none | Alarm when ProvisionedConcurrencySpilloverInvocations reaches a threshold. Uses the Sum statistic. A Function uses FunctionName. An Alias adds Resource as `functionName:aliasName`. |
+| `provisionedConcurrencySpillover` | `ProvisionedConcurrencySpilloverOptions` | No | none | Alarm when ProvisionedConcurrencySpilloverInvocations reaches a threshold. Uses the Sum statistic. A Function uses FunctionName. An Alias or Version adds Resource as `functionName:qualifier`. |
 | `provisionedConcurrencySpillover.threshold` | `number` | No | `alarmConfig.threshold`, or `1` | Finite number greater than 0 when set. Overrides `alarmConfig.threshold`. |
 | `AlarmConfig.period` | `Duration` | No | 5 minutes | Alarm period. Not configurable via props today. |
 | `AlarmConfig.evaluationPeriods` | `number` | No | `1` | Evaluation periods. Not configurable via props today. |

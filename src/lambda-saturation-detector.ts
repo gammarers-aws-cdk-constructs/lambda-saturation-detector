@@ -1,7 +1,7 @@
 import { Duration } from 'aws-cdk-lib';
-import { Alarm, ComparisonOperator, Metric, Stats, TreatMissingData } from 'aws-cdk-lib/aws-cloudwatch';
+import { Alarm, ComparisonOperator, Metric, type MetricOptions, Stats, TreatMissingData } from 'aws-cdk-lib/aws-cloudwatch';
 import { SnsAction } from 'aws-cdk-lib/aws-cloudwatch-actions';
-import { type IFunction } from 'aws-cdk-lib/aws-lambda';
+import { type IAlias, type IFunction, type IVersion } from 'aws-cdk-lib/aws-lambda';
 import { type ITopic } from 'aws-cdk-lib/aws-sns';
 import { Construct } from 'constructs';
 
@@ -17,10 +17,10 @@ const DEFAULT_ALARM_EVALUATION_PERIODS = 1;
 /** Missing-data treatment used when a signal omits one. */
 const DEFAULT_ALARM_TREAT_MISSING_DATA = TreatMissingData.NOT_BREACHING;
 
-/** p95 statistic passed to {@link IFunction.metricDuration}. */
+/** p95 statistic passed to the Duration metric. */
 const STATISTIC_P95 = Stats.p(95);
 
-/** p99 statistic passed to {@link IFunction.metricDuration}. */
+/** p99 statistic passed to the Duration metric. */
 const STATISTIC_P99 = Stats.p(99);
 
 /** Construct id for the p95 duration alarm. */
@@ -46,6 +46,15 @@ const STATISTIC_SUM = Stats.SUM;
 
 /** Construct id for the provisioned concurrency spillover alarm. */
 const PROVISIONED_CONCURRENCY_SPILLOVER_ALARM_ID = 'ProvisionedConcurrencySpillover';
+
+/** Duration metric on the AWS/Lambda namespace. */
+const METRIC_DURATION = 'Duration';
+
+/** FunctionName dimension on Lambda metrics. */
+const DIMENSION_FUNCTION_NAME = 'FunctionName';
+
+/** Resource dimension on qualified Lambda metrics. */
+const DIMENSION_RESOURCE = 'Resource';
 
 /** Thrown when a signal is set and `lambdaFunction` is omitted. */
 const LAMBDA_FUNCTION_REQUIRED_MESSAGE = 'lambdaFunction is required.';
@@ -275,11 +284,87 @@ const ensurePresentThreshold = (
 };
 
 /**
+ * Reports whether the watched target is an alias.
+ *
+ * @param lambdaFunction Function, alias, or version passed as `lambdaFunction`.
+ * @returns True when `aliasName` is present.
+ */
+const isAlias = (lambdaFunction: IFunction): lambdaFunction is IAlias =>
+  'aliasName' in lambdaFunction;
+
+/**
+ * Reports whether the watched target is a version.
+ *
+ * Call after {@link isAlias}. An alias also exposes `version`.
+ *
+ * @param lambdaFunction Function, alias, or version passed as `lambdaFunction`.
+ * @returns True when `version` is present.
+ */
+const isVersion = (lambdaFunction: IFunction): lambdaFunction is IVersion =>
+  'version' in lambdaFunction;
+
+/**
+ * Builds functionName:qualifier for the Resource dimension.
+ *
+ * @param functionName Unqualified function name.
+ * @param qualifier Alias name or version id.
+ * @returns Resource dimension value.
+ */
+const qualifiedResource = (functionName: string, qualifier: string): string =>
+  `${functionName}:${qualifier}`;
+
+/**
+ * Builds a Lambda metric with dimensions that match CloudWatch.
+ *
+ * CDK Version.metric passes `dimensions`, but FunctionBase.metric keeps `dimensionsMap`,
+ * so a Version would otherwise use functionName:version as FunctionName and omit Resource.
+ * Alias and Version therefore set FunctionName to the bare function name and Resource to
+ * functionName:qualifier. A Function keeps FunctionName only.
+ *
+ * @param lambdaFunction Function, alias, or version whose metric is watched.
+ * @param metricName AWS/Lambda metric name.
+ * @param props Statistic and period for the metric.
+ * @returns Metric for a saturation alarm.
+ */
+const watchedMetric = (
+  lambdaFunction: IFunction,
+  metricName: string,
+  props: MetricOptions,
+): Metric => {
+  if (isAlias(lambdaFunction)) {
+    // IAlias exposes the function through version.lambda, not a lambda property.
+    const functionName = lambdaFunction.version.lambda.functionName;
+
+    return lambdaFunction.metric(metricName, {
+      ...props,
+      dimensionsMap: {
+        [DIMENSION_FUNCTION_NAME]: functionName,
+        [DIMENSION_RESOURCE]: qualifiedResource(functionName, lambdaFunction.aliasName),
+      },
+    });
+  }
+
+  if (isVersion(lambdaFunction)) {
+    const functionName = lambdaFunction.lambda.functionName;
+
+    return lambdaFunction.metric(metricName, {
+      ...props,
+      dimensionsMap: {
+        [DIMENSION_FUNCTION_NAME]: functionName,
+        [DIMENSION_RESOURCE]: qualifiedResource(functionName, lambdaFunction.version),
+      },
+    });
+  }
+
+  return lambdaFunction.metric(metricName, props);
+};
+
+/**
  * Builds one duration alarm draft.
  *
  * The threshold is the rounded timeout fraction, not the generic default of 1.
  *
- * @param lambdaFunction Function whose Duration metric is watched.
+ * @param lambdaFunction Function, alias, or version whose Duration metric is watched.
  * @param id Construct id.
  * @param statistic p95 or p99.
  * @param timeout Function timeout.
@@ -297,7 +382,7 @@ const durationSignal = (
 
   return {
     id,
-    metric: lambdaFunction.metricDuration({
+    metric: watchedMetric(lambdaFunction, METRIC_DURATION, {
       statistic,
       period: resolved.period,
     }),
@@ -314,7 +399,7 @@ const durationSignal = (
 /**
  * Builds p95 and p99 drafts for a duration option that has already been validated.
  *
- * @param lambdaFunction Function whose Duration metric is watched.
+ * @param lambdaFunction Function, alias, or version whose Duration metric is watched.
  * @param options Validated duration options. At least one ratio is set.
  * @returns Drafts in p95 then p99 order.
  */
@@ -391,7 +476,7 @@ const ensurePositiveThreshold = (threshold: number): void => {
  * The threshold is the value on the options. {@link LambdaSaturationDetectorProps.alarmConfig}
  * is not applied, so its threshold cannot change this alarm.
  *
- * @param lambdaFunction Function whose ConcurrentExecutions metric is watched.
+ * @param lambdaFunction Function, alias, or version whose ConcurrentExecutions metric is watched.
  * @param threshold Checked threshold.
  * @returns A draft that has not created an alarm yet.
  */
@@ -403,7 +488,7 @@ const concurrentExecutionsSignal = (
 
   return {
     id: CONCURRENT_EXECUTIONS_ALARM_ID,
-    metric: lambdaFunction.metric(METRIC_CONCURRENT_EXECUTIONS, {
+    metric: watchedMetric(lambdaFunction, METRIC_CONCURRENT_EXECUTIONS, {
       statistic: STATISTIC_MAXIMUM,
       period: resolved.period,
     }),
@@ -473,18 +558,16 @@ const resolveSpilloverThreshold = (
 };
 
 /**
- * Builds the spillover metric from the watched function or alias.
+ * Builds the spillover metric from the watched function, alias, or version.
  *
- * A Function keeps the FunctionName dimension. An Alias adds Resource as functionName:aliasName.
- *
- * @param lambdaFunction Function or alias whose spillover metric is watched.
+ * @param lambdaFunction Function, alias, or version whose spillover metric is watched.
  * @param period Metric period.
  * @returns Metric for the spillover alarm.
  */
 const spilloverMetric = (
   lambdaFunction: IFunction,
   period: Duration,
-): Metric => lambdaFunction.metric(METRIC_PROVISIONED_CONCURRENCY_SPILLOVER, {
+): Metric => watchedMetric(lambdaFunction, METRIC_PROVISIONED_CONCURRENCY_SPILLOVER, {
   statistic: STATISTIC_SUM,
   period,
 });
@@ -492,7 +575,7 @@ const spilloverMetric = (
 /**
  * Builds the provisioned concurrency spillover alarm draft.
  *
- * @param lambdaFunction Function or alias whose spillover metric is watched.
+ * @param lambdaFunction Function, alias, or version whose spillover metric is watched.
  * @param threshold Resolved threshold.
  * @returns A draft that has not created an alarm yet.
  */
@@ -593,6 +676,7 @@ export interface AlarmConfig {
  * p95 and p99 Duration alarms that fire as a function nears its timeout.
  *
  * Set at least one ratio. The alarm threshold is the timeout in milliseconds multiplied by that ratio, rounded to the nearest integer.
+ * A Function uses FunctionName. An Alias or Version adds Resource as functionName:qualifier.
  */
 export interface DurationNearTimeoutOptions {
   /**
@@ -616,7 +700,8 @@ export interface DurationNearTimeoutOptions {
 /**
  * Alarm when ConcurrentExecutions reaches a threshold.
  *
- * The metric is AWS/Lambda ConcurrentExecutions with the FunctionName dimension and the Maximum statistic.
+ * The metric is AWS/Lambda ConcurrentExecutions with the Maximum statistic.
+ * A Function uses FunctionName. An Alias or Version adds Resource as functionName:qualifier.
  * `alarmConfig.threshold` does not change this threshold.
  */
 export interface ConcurrentExecutionsOptions {
@@ -633,7 +718,7 @@ export interface ConcurrentExecutionsOptions {
  *
  * The metric is AWS/Lambda ProvisionedConcurrencySpilloverInvocations with the Sum statistic.
  * Dimensions come from {@link LambdaSaturationDetectorProps.lambdaFunction}: a Function uses
- * FunctionName, and an Alias uses FunctionName plus Resource as functionName:aliasName.
+ * FunctionName, and an Alias or Version adds Resource as functionName:qualifier.
  * Omit `threshold` to use {@link LambdaSaturationDetectorProps.alarmConfig}, which defaults to 1.
  */
 export interface ProvisionedConcurrencySpilloverOptions {
@@ -672,10 +757,10 @@ export interface LambdaSaturationDetectorProps {
    */
   readonly alarmConfig?: AlarmConfig;
   /**
-   * Function or alias whose metrics are watched.
+   * Function, alias, or version whose metrics are watched.
    *
    * Required when `durationNearTimeout`, `concurrentExecutions`, or `provisionedConcurrencySpillover` is set.
-   * Pass an Alias to watch that alias. A Function watches the FunctionName dimension.
+   * A Function uses FunctionName. An Alias or Version adds Resource as functionName:qualifier.
    */
   readonly lambdaFunction?: IFunction;
   /**

@@ -251,7 +251,8 @@ How to treat missing data.
 
 Alarm when ConcurrentExecutions reaches a threshold.
 
-The metric is AWS/Lambda ConcurrentExecutions with the FunctionName dimension and the Maximum statistic.
+The metric is AWS/Lambda ConcurrentExecutions with the Maximum statistic.
+A Function uses FunctionName. An Alias or Version adds Resource as functionName:qualifier.
 `alarmConfig.threshold` does not change this threshold.
 
 #### Initializer <a name="Initializer" id="lambda-saturation-detector.ConcurrentExecutionsOptions.Initializer"></a>
@@ -289,6 +290,7 @@ Must be a finite number greater than 0.
 p95 and p99 Duration alarms that fire as a function nears its timeout.
 
 Set at least one ratio. The alarm threshold is the timeout in milliseconds multiplied by that ratio, rounded to the nearest integer.
+A Function uses FunctionName. An Alias or Version adds Resource as functionName:qualifier.
 
 #### Initializer <a name="Initializer" id="lambda-saturation-detector.DurationNearTimeoutOptions.Initializer"></a>
 
@@ -368,7 +370,7 @@ const lambdaSaturationDetectorProps: LambdaSaturationDetectorProps = { ... }
 | <code><a href="#lambda-saturation-detector.LambdaSaturationDetectorProps.property.alarmTopic">alarmTopic</a></code> | <code>aws-cdk-lib.aws_sns.ITopic</code> | Existing SNS topic notified when an alarm enters ALARM. |
 | <code><a href="#lambda-saturation-detector.LambdaSaturationDetectorProps.property.concurrentExecutions">concurrentExecutions</a></code> | <code><a href="#lambda-saturation-detector.ConcurrentExecutionsOptions">ConcurrentExecutionsOptions</a></code> | Alarm when concurrent executions reach {@link ConcurrentExecutionsOptions.threshold}. |
 | <code><a href="#lambda-saturation-detector.LambdaSaturationDetectorProps.property.durationNearTimeout">durationNearTimeout</a></code> | <code><a href="#lambda-saturation-detector.DurationNearTimeoutOptions">DurationNearTimeoutOptions</a></code> | Alarms when p95 or p99 Duration nears the function timeout. |
-| <code><a href="#lambda-saturation-detector.LambdaSaturationDetectorProps.property.lambdaFunction">lambdaFunction</a></code> | <code>aws-cdk-lib.aws_lambda.IFunction</code> | Function or alias whose metrics are watched. |
+| <code><a href="#lambda-saturation-detector.LambdaSaturationDetectorProps.property.lambdaFunction">lambdaFunction</a></code> | <code>aws-cdk-lib.aws_lambda.IFunction</code> | Function, alias, or version whose metrics are watched. |
 | <code><a href="#lambda-saturation-detector.LambdaSaturationDetectorProps.property.provisionedConcurrencySpillover">provisionedConcurrencySpillover</a></code> | <code><a href="#lambda-saturation-detector.ProvisionedConcurrencySpilloverOptions">ProvisionedConcurrencySpilloverOptions</a></code> | Alarm when provisioned concurrency invocations spill over. |
 
 ---
@@ -441,10 +443,10 @@ public readonly lambdaFunction: IFunction;
 
 - *Type:* aws-cdk-lib.aws_lambda.IFunction
 
-Function or alias whose metrics are watched.
+Function, alias, or version whose metrics are watched.
 
 Required when `durationNearTimeout`, `concurrentExecutions`, or `provisionedConcurrencySpillover` is set.
-Pass an Alias to watch that alias. A Function watches the FunctionName dimension.
+A Function uses FunctionName. An Alias or Version adds Resource as functionName:qualifier.
 
 ---
 
@@ -467,7 +469,7 @@ Alarm when provisioned concurrency invocations spill over.
 
 The metric is AWS/Lambda ProvisionedConcurrencySpilloverInvocations with the Sum statistic.
 Dimensions come from {@link LambdaSaturationDetectorProps.lambdaFunction}: a Function uses
-FunctionName, and an Alias uses FunctionName plus Resource as functionName:aliasName.
+FunctionName, and an Alias or Version adds Resource as functionName:qualifier.
 Omit `threshold` to use {@link LambdaSaturationDetectorProps.alarmConfig}, which defaults to 1.
 
 #### Initializer <a name="Initializer" id="lambda-saturation-detector.ProvisionedConcurrencySpilloverOptions.Initializer"></a>

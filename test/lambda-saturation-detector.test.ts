@@ -1,9 +1,9 @@
 import { App, Duration, Stack } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { ComparisonOperator, Metric, TreatMissingData } from 'aws-cdk-lib/aws-cloudwatch';
-import { Alias, Code, Function, Runtime } from 'aws-cdk-lib/aws-lambda';
+import { Alias, Code, Function, Runtime, type IAlias, type IFunction, type IVersion } from 'aws-cdk-lib/aws-lambda';
 import { Topic } from 'aws-cdk-lib/aws-sns';
-import { LambdaSaturationDetector, type AlarmConfig, type DurationNearTimeoutOptions } from '../src';
+import { LambdaSaturationDetector, type AlarmConfig, type DurationNearTimeoutOptions, type LambdaSaturationDetectorProps } from '../src';
 import { applySignals, resolveAlarmConfig, type SignalDraft } from '../src/lambda-saturation-detector';
 
 const createStack = () => {
@@ -134,6 +134,108 @@ const workerAlias = (stack: Stack) => {
   return new Alias(stack, 'Live', {
     aliasName: 'live',
     version: lambdaFunction.currentVersion,
+  });
+};
+
+const workerVersion = (stack: Stack): IVersion => {
+  const lambdaFunction = new Function(stack, 'WorkerFn', {
+    runtime: Runtime.NODEJS_20_X,
+    handler: 'index.handler',
+    code: Code.fromInline('exports.handler = async () => undefined;'),
+  });
+
+  return lambdaFunction.currentVersion;
+};
+
+const WatchTarget = {
+  Function: 'function',
+  Alias: 'alias',
+  Version: 'version',
+} as const;
+
+type WatchTarget = typeof WatchTarget[keyof typeof WatchTarget];
+
+const createWatchTarget = (stack: Stack, target: WatchTarget): IFunction => {
+  if (target === WatchTarget.Function) {
+    return worker(stack);
+  }
+
+  if (target === WatchTarget.Alias) {
+    return workerAlias(stack);
+  }
+
+  return workerVersion(stack);
+};
+
+const expectQualifiedDimensions = (
+  stack: Stack,
+  metricName: string,
+  functionName: string,
+  qualifier: string,
+) => {
+  Template.fromStack(stack).hasResourceProperties('AWS::CloudWatch::Alarm', {
+    MetricName: metricName,
+    Dimensions: Match.arrayWith([
+      Match.objectLike({
+        Name: 'FunctionName',
+        Value: stack.resolve(functionName),
+      }),
+      Match.objectLike({
+        Name: 'Resource',
+        Value: stack.resolve(`${functionName}:${qualifier}`),
+      }),
+    ]),
+  });
+};
+
+const expectWatchDimensions = (
+  stack: Stack,
+  metricName: string,
+  lambdaFunction: IFunction,
+  target: WatchTarget,
+) => {
+  if (target === WatchTarget.Function) {
+    const template = Template.fromStack(stack);
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      MetricName: metricName,
+      Dimensions: Match.arrayWith([
+        Match.objectLike({
+          Name: 'FunctionName',
+          Value: stack.resolve(lambdaFunction.functionName),
+        }),
+      ]),
+    });
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      MetricName: metricName,
+      Dimensions: Match.not(Match.arrayWith([
+        Match.objectLike({ Name: 'Resource' }),
+      ])),
+    });
+    return;
+  }
+
+  if (target === WatchTarget.Alias) {
+    // createWatchTarget returns an Alias for this target.
+    const alias = lambdaFunction as IAlias;
+    expectQualifiedDimensions(stack, metricName, alias.version.lambda.functionName, alias.aliasName);
+    return;
+  }
+
+  // createWatchTarget returns a Version for this target.
+  const version = lambdaFunction as IVersion;
+  expectQualifiedDimensions(stack, metricName, version.lambda.functionName, version.version);
+};
+
+const watchTargets = [WatchTarget.Function, WatchTarget.Alias, WatchTarget.Version] as const;
+
+const createDimensionDetector = (
+  stack: Stack,
+  lambdaFunction: IFunction,
+  props: LambdaSaturationDetectorProps,
+) => {
+  new LambdaSaturationDetector(stack, 'Detector', {
+    lambdaFunction,
+    ...props,
   });
 };
 
@@ -703,6 +805,47 @@ const TopicPresence = {
 } as const;
 
 type TopicPresence = typeof TopicPresence[keyof typeof TopicPresence];
+
+describe('metric dimensions', () => {
+  test.each(watchTargets)('sets duration dimensions for a %s', (target) => {
+    const { stack } = createStack();
+    const lambdaFunction = createWatchTarget(stack, target);
+
+    createDimensionDetector(stack, lambdaFunction, {
+      durationNearTimeout: {
+        timeout: Duration.seconds(10),
+        p95Ratio: 0.8,
+      },
+    });
+
+    Template.fromStack(stack).resourceCountIs('AWS::CloudWatch::Alarm', 1);
+    expectWatchDimensions(stack, 'Duration', lambdaFunction, target);
+  });
+
+  test.each(watchTargets)('sets concurrent executions dimensions for a %s', (target) => {
+    const { stack } = createStack();
+    const lambdaFunction = createWatchTarget(stack, target);
+
+    createDimensionDetector(stack, lambdaFunction, {
+      concurrentExecutions: { threshold: 25 },
+    });
+
+    Template.fromStack(stack).resourceCountIs('AWS::CloudWatch::Alarm', 1);
+    expectWatchDimensions(stack, 'ConcurrentExecutions', lambdaFunction, target);
+  });
+
+  test.each(watchTargets)('sets spillover dimensions for a %s', (target) => {
+    const { stack } = createStack();
+    const lambdaFunction = createWatchTarget(stack, target);
+
+    createDimensionDetector(stack, lambdaFunction, {
+      provisionedConcurrencySpillover: {},
+    });
+
+    Template.fromStack(stack).resourceCountIs('AWS::CloudWatch::Alarm', 1);
+    expectWatchDimensions(stack, 'ProvisionedConcurrencySpilloverInvocations', lambdaFunction, target);
+  });
+});
 
 describe('templates', () => {
   test.each([
