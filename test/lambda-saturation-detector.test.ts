@@ -147,11 +147,11 @@ const workerVersion = (stack: Stack): IVersion => {
   return lambdaFunction.currentVersion;
 };
 
-const WatchTarget = {
+const WatchTarget = Object.freeze({
   Function: 'function',
   Alias: 'alias',
   Version: 'version',
-} as const;
+} as const);
 
 type WatchTarget = typeof WatchTarget[keyof typeof WatchTarget];
 
@@ -226,7 +226,7 @@ const expectWatchDimensions = (
   expectQualifiedDimensions(stack, metricName, version.lambda.functionName, version.version);
 };
 
-const watchTargets = [WatchTarget.Function, WatchTarget.Alias, WatchTarget.Version] as const;
+const watchTargets = Object.freeze([WatchTarget.Function, WatchTarget.Alias, WatchTarget.Version] as const);
 
 const createDimensionDetector = (
   stack: Stack,
