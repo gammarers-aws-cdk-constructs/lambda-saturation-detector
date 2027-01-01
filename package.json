@@ -36,13 +36,13 @@
     "organization": false
   },
   "devDependencies": {
-    "@gammarers/projen-projects": "^0.8.1",
+    "@gammarers/projen-projects": "^0.9.3",
     "@stylistic/eslint-plugin": "^2",
     "@types/jest": "^30.0.0",
     "@types/node": "^20",
     "@typescript-eslint/eslint-plugin": "^8",
     "@typescript-eslint/parser": "^8",
-    "aws-cdk-lib": "2.232.0",
+    "aws-cdk-lib": "2.262.0",
     "commit-and-tag-version": "^13",
     "constructs": "10.5.1",
     "eslint": "^9",
@@ -61,11 +61,20 @@
     "typescript": "6.0.x"
   },
   "peerDependencies": {
-    "aws-cdk-lib": "^2.232.0",
+    "aws-cdk-lib": "^2.262.0",
     "constructs": "^10.5.1"
   },
   "keywords": [
-    "cdk"
+    "alarm",
+    "aws",
+    "cdk",
+    "cloudwatch",
+    "concurrent-executions",
+    "duration",
+    "lambda",
+    "provisioned-concurrency",
+    "saturation",
+    "sns"
   ],
   "engines": {
     "node": ">= 20.0.0"
@@ -134,7 +143,10 @@
           "tsconfig": "test/tsconfig.json"
         }
       ]
-    }
+    },
+    "snapshotSerializers": [
+      "@gammarers/projen-projects/lib/core/asset-hash-serializer.js"
+    ]
   },
   "types": "lib/index.d.ts",
   "jsii": {
