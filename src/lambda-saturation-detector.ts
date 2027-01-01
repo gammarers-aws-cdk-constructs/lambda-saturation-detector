@@ -17,38 +17,28 @@ const DEFAULT_ALARM_EVALUATION_PERIODS = 1;
 /** Missing-data treatment used when a signal omits one. */
 const DEFAULT_ALARM_TREAT_MISSING_DATA = TreatMissingData.NOT_BREACHING;
 
-/** p95 statistic passed to the Duration metric. */
-const STATISTIC_P95 = Stats.p(95);
+/** AWS/Lambda metric names watched by the saturation alarms. */
+const METRIC = Object.freeze({
+  DURATION: 'Duration',
+  CONCURRENT_EXECUTIONS: 'ConcurrentExecutions',
+  PROVISIONED_CONCURRENCY_SPILLOVER: 'ProvisionedConcurrencySpilloverInvocations',
+} as const);
 
-/** p99 statistic passed to the Duration metric. */
-const STATISTIC_P99 = Stats.p(99);
+/** Statistics passed to the saturation metrics. */
+const STATISTIC = Object.freeze({
+  P95: Stats.p(95),
+  P99: Stats.p(99),
+  MAXIMUM: Stats.MAXIMUM,
+  SUM: Stats.SUM,
+} as const);
 
-/** Construct id for the p95 duration alarm. */
-const DURATION_P95_ALARM_ID = 'DurationP95';
-
-/** Construct id for the p99 duration alarm. */
-const DURATION_P99_ALARM_ID = 'DurationP99';
-
-/** ConcurrentExecutions metric on the AWS/Lambda namespace. */
-const METRIC_CONCURRENT_EXECUTIONS = 'ConcurrentExecutions';
-
-/** Maximum statistic for the concurrent executions alarm. */
-const STATISTIC_MAXIMUM = Stats.MAXIMUM;
-
-/** Construct id for the concurrent executions alarm. */
-const CONCURRENT_EXECUTIONS_ALARM_ID = 'ConcurrentExecutions';
-
-/** ProvisionedConcurrencySpilloverInvocations metric on the AWS/Lambda namespace. */
-const METRIC_PROVISIONED_CONCURRENCY_SPILLOVER = 'ProvisionedConcurrencySpilloverInvocations';
-
-/** Sum statistic for the provisioned concurrency spillover alarm. */
-const STATISTIC_SUM = Stats.SUM;
-
-/** Construct id for the provisioned concurrency spillover alarm. */
-const PROVISIONED_CONCURRENCY_SPILLOVER_ALARM_ID = 'ProvisionedConcurrencySpillover';
-
-/** Duration metric on the AWS/Lambda namespace. */
-const METRIC_DURATION = 'Duration';
+/** Construct ids for the saturation alarms. */
+const ALARM_ID = Object.freeze({
+  DURATION_P95: 'DurationP95',
+  DURATION_P99: 'DurationP99',
+  CONCURRENT_EXECUTIONS: 'ConcurrentExecutions',
+  PROVISIONED_CONCURRENCY_SPILLOVER: 'ProvisionedConcurrencySpillover',
+} as const);
 
 /** FunctionName dimension on Lambda metrics. */
 const DIMENSION_FUNCTION_NAME = 'FunctionName';
@@ -169,9 +159,7 @@ const createAlarms = (scope: Construct, topic: ITopic | undefined, signals: read
     // Apply the resolved period, including the 5 minute default, to the signal metric.
     const metric = signal.metric.with({ period: alarmConfig.period });
 
-    // evaluationPeriods and treatMissingData are valid Alarm constructor props.
-    // aws-cdk-lib 2.232 declares them on an internal interface whose .d.ts is empty,
-    // so a fresh object literal is rejected. Passing a variable still type-checks and emits both fields.
+    // evaluationPeriods and treatMissingData are Alarm constructor props.
     const alarmProps = {
       metric,
       threshold: alarmConfig.threshold,
@@ -382,7 +370,7 @@ const durationSignal = (
 
   return {
     id,
-    metric: watchedMetric(lambdaFunction, METRIC_DURATION, {
+    metric: watchedMetric(lambdaFunction, METRIC.DURATION, {
       statistic,
       period: resolved.period,
     }),
@@ -410,12 +398,12 @@ const collectDurationSignals = (
   const signals: SignalDraft[] = [];
   const p95Ratio = options.p95Ratio;
   if (p95Ratio !== undefined) {
-    signals.push(durationSignal(lambdaFunction, DURATION_P95_ALARM_ID, STATISTIC_P95, options.timeout, p95Ratio));
+    signals.push(durationSignal(lambdaFunction, ALARM_ID.DURATION_P95, STATISTIC.P95, options.timeout, p95Ratio));
   }
 
   const p99Ratio = options.p99Ratio;
   if (p99Ratio !== undefined) {
-    signals.push(durationSignal(lambdaFunction, DURATION_P99_ALARM_ID, STATISTIC_P99, options.timeout, p99Ratio));
+    signals.push(durationSignal(lambdaFunction, ALARM_ID.DURATION_P99, STATISTIC.P99, options.timeout, p99Ratio));
   }
 
   return signals;
@@ -487,9 +475,9 @@ const concurrentExecutionsSignal = (
   const resolved = resolveAlarmConfig({ threshold });
 
   return {
-    id: CONCURRENT_EXECUTIONS_ALARM_ID,
-    metric: watchedMetric(lambdaFunction, METRIC_CONCURRENT_EXECUTIONS, {
-      statistic: STATISTIC_MAXIMUM,
+    id: ALARM_ID.CONCURRENT_EXECUTIONS,
+    metric: watchedMetric(lambdaFunction, METRIC.CONCURRENT_EXECUTIONS, {
+      statistic: STATISTIC.MAXIMUM,
       period: resolved.period,
     }),
     comparisonOperator: ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
@@ -567,8 +555,8 @@ const resolveSpilloverThreshold = (
 const spilloverMetric = (
   lambdaFunction: IFunction,
   period: Duration,
-): Metric => watchedMetric(lambdaFunction, METRIC_PROVISIONED_CONCURRENCY_SPILLOVER, {
-  statistic: STATISTIC_SUM,
+): Metric => watchedMetric(lambdaFunction, METRIC.PROVISIONED_CONCURRENCY_SPILLOVER, {
+  statistic: STATISTIC.SUM,
   period,
 });
 
@@ -586,7 +574,7 @@ const provisionedConcurrencySpilloverSignal = (
   const resolved = resolveAlarmConfig({ threshold });
 
   return {
-    id: PROVISIONED_CONCURRENCY_SPILLOVER_ALARM_ID,
+    id: ALARM_ID.PROVISIONED_CONCURRENCY_SPILLOVER,
     metric: spilloverMetric(lambdaFunction, resolved.period),
     comparisonOperator: ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
     alarm: resolved,
