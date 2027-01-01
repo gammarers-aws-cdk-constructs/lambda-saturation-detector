@@ -174,7 +174,7 @@ See [API.md](./API.md).
 ## Requirements
 
 - Node.js >= 20.0.0
-- aws-cdk-lib ^2.232.0
+- aws-cdk-lib ^2.262.0
 - constructs ^10.5.1
 
 ## License
