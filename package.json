@@ -65,7 +65,16 @@
     "constructs": "^10.5.1"
   },
   "keywords": [
-    "cdk"
+    "alarm",
+    "aws",
+    "cdk",
+    "cloudwatch",
+    "concurrent-executions",
+    "duration",
+    "lambda",
+    "provisioned-concurrency",
+    "saturation",
+    "sns"
   ],
   "engines": {
     "node": ">= 20.0.0"
